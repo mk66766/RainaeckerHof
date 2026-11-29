@@ -178,7 +178,7 @@ async function sendDoor(d: Deps, cfg: Record<string, string>, site: string, req:
   const p: Payload = {
     title: "Neue Türzeiten",
     body: `Die Tür öffnet um ${hm(row.opens_at)} Uhr und schließt um ${hm(row.closes_at)} Uhr (eingetragen von ${by})${note ? `: ${note}` : "."}`,
-    url: `${site}/#dienst:hens`,
+    url: `${site}/#dienst:hens:tuer`,
     tag: `tuer-${row.project_id}`,
   };
   try { return json(await sendTo(d, cfg, site, uids, () => p, { TTL: 86400, urgency: "normal" })); }
@@ -227,7 +227,7 @@ async function sendFamilyMsg(d: Deps, cfg: Record<string, string>, site: string,
   const { data: subs } = uids.length ? await a.from("push_subscriptions").select("user_id").in("user_id", uids) : { data: [] };
   const withDev = new Set((subs || []).map((s: any) => s.user_id));
   const title = me.is_system ? "Nachricht vom Admin" : `Nachricht von ${/^familie\b/i.test(me.name) ? "" : "Familie "}${me.name}`;
-  const pl: Payload = { title, body: text, url: `${site}/#hof:${p.kind}`, tag: `familie-${me.id}-${now.getTime()}` };
+  const pl: Payload = { title, body: text, url: `${site}/#hof:${p.kind}:nachricht`, tag: `familie-${me.id}-${now.getTime()}` };
   try {
     const res = await sendTo(d, cfg, site, uids, () => pl, { TTL: 86400, urgency: "high" });
     await a.from("family_messages").insert({ project_id: p.id, from_family: me.id, to_families: to.map((f: any) => f.id), text, sent: res.sent });

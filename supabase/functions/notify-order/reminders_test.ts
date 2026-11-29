@@ -22,7 +22,7 @@ eq(berlinNow(new Date("2026-10-25T16:30:00Z")).hour, 17, "Winterzeit: 16:30 UTC 
 
 // --- Dienst
 let it = buildReminders(base(), sun);
-eq(it.map((i) => i.userId + ":" + i.text + ":" + i.url).sort(), ["uB:Hühner: Ab morgen bist du dran.:#dienst:hens", "uC:Ziegen: Ab morgen bist du dran.:#dienst:goats"], "Sonntag: nächste Woche hat Hatesaul (Hühner) und Kaufmann (Ziegen) Dienst");
+eq(it.map((i) => i.userId + ":" + i.text + ":" + i.url).sort(), ["uB:Hühner: Ab morgen bist du dran.:#dienst:hens:plan", "uC:Ziegen: Ab morgen bist du dran.:#dienst:goats:plan"], "Sonntag: nächste Woche hat Hatesaul (Hühner) und Kaufmann (Ziegen) Dienst");
 eq(buildReminders(base(), tue).length, 0, "an einem Dienstag keine Dienst-Erinnerung");
 eq(buildReminders(base({ swaps: [] }), sun).length, 0, "ohne eingetragenen Dienstplan keine Nachricht");
 eq(buildReminders(base({ families: [{ id: "B", name: "Hatesaul", user_id: null }, { id: "C", name: "K", user_id: "uC" }] }), sun).map((i) => i.userId), ["uC"], "Familie ohne Login wird übersprungen");
@@ -32,7 +32,7 @@ const cash = (age: number, extra = {}) => ({ id: "t" + age, project_id: "h", dat
 const kid = (pid: string, amt: number) => ({ id: "k" + pid, project_id: "h", date: "2026-10-01", amount: amt, pay_state: null, seller_id: null, parent_id: pid });
 eq(buildReminders(base({ tx: [cash(6)] }), tue).length, 0, "Bargeld seit 6 Tagen: noch keine Erinnerung");
 it = buildReminders(base({ tx: [cash(7)] }), tue);
-eq(it.map((i) => i.userId + "|" + i.title + "|" + i.text + "|" + i.url), ["uA|Bargeld noch einzahlen|Du hast noch 4,00 € Bargeld aus Eierverkäufen einzuzahlen (seit 7 Tagen).|#kasse:hens"], "Bargeld seit 7 Tagen: Erinnerung an Bader");
+eq(it.map((i) => i.userId + "|" + i.title + "|" + i.text + "|" + i.url), ["uA|Bargeld noch einzahlen|Du hast noch 4,00 € Bargeld aus Eierverkäufen einzuzahlen (seit 7 Tagen).|#kasse:hens:zahlungen"], "Bargeld seit 7 Tagen: Erinnerung an Bader");
 eq(buildReminders(base({ tx: [cash(8)] }), tue).length, 0, "Tag 8: Pause");
 eq(buildReminders(base({ tx: [cash(10)] }), tue).length, 1, "Tag 10: wieder erinnern (alle 3 Tage)");
 eq(buildReminders(base({ tx: [cash(7), cash(5, { id: "tx5" })] }), tue)[0].text.includes("4,00 €"), true, "nur Buchungen ab 7 Tagen zählen (4,00 €, nicht 8,00 €)");
@@ -123,8 +123,8 @@ x = await run(db(), post({ reminders: true }), wp(), "2026-10-25T17:10:00Z");
 eq([x.j.users, x.j.sent], [2, 2], "Sonntag 18:10 Berlin: 2 Familien (Hatesaul Dienst, Bader Bargeld), 2 Geräte");
 eq(x.w.calls.map((c: any) => c.ep).sort(), ["https://p/a", "https://p/b"], "  Gerät mit ausgeschalteten Erinnerungen (s2) bekommt nichts");
 const forB = x.w.calls.find((c: any) => c.ep === "https://p/b").p, forA = x.w.calls.find((c: any) => c.ep === "https://p/a").p;
-eq([forB.title, forB.body, forB.url, forB.tag], ["Nächste Woche hast du Dienst", "Hühner: Ab morgen bist du dran.", "https://x.test/#dienst:hens", "erinnerung"], "  Nachricht Dienst mit Link");
-eq([forA.title, forA.url], ["Bargeld noch einzahlen", "https://x.test/#kasse:hens"], "  Nachricht Bargeld mit Link zur Kasse (Bader hat 10 Tage offen)");
+eq([forB.title, forB.body, forB.url, forB.tag], ["Nächste Woche hast du Dienst", "Hühner: Ab morgen bist du dran.", "https://x.test/#dienst:hens:plan", "erinnerung"], "  Nachricht Dienst mit Link");
+eq([forA.title, forA.url], ["Bargeld noch einzahlen", "https://x.test/#kasse:hens:zahlungen"], "  Nachricht Bargeld mit Link zur Kasse (Bader hat 10 Tage offen)");
 eq(x.w.calls[0].opts, { TTL: 43200, urgency: "normal" }, "  Erinnerungen sind 12 Stunden gültig und nicht dringend");
 x = await run(db(), post({ reminders: true }), wp((ep) => ep === "https://p/a" ? { statusCode: 410 } : "ok"));
 eq([x.j.sent, x.j.gone, x.a.deleted], [1, 1, ["s3"]], "abgemeldetes Gerät (410) wird aufgeräumt");

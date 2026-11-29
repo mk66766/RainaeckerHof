@@ -79,7 +79,7 @@ eq([x.r.status, x.w.calls.length], [400, 0], "nur an sich selbst: abgelehnt");
 
 x = await run({ to: "all", text: "Morgen  ist\nStall putzen" }, "jwt-a");
 eq([x.r.status, x.j.sent, x.eps], [200, 2, ["https://push/b", "https://push/b2"]], "an alle: andere aktive Familien, nicht Absender, nicht Ausgetretene, nicht Admin-Konto");
-eq([x.w.calls[0].p.title, x.w.calls[0].p.body, x.w.calls[0].p.url], ["Nachricht von Familie Kaufmann", "Morgen ist Stall putzen", "https://hof.test/#hof:hens"], "Absender steht im Titel, Text ohne Zeilenumbrüche");
+eq([x.w.calls[0].p.title, x.w.calls[0].p.body, x.w.calls[0].p.url], ["Nachricht von Familie Kaufmann", "Morgen ist Stall putzen", "https://hof.test/#hof:hens:nachricht"], "Absender steht im Titel, Text ohne Zeilenumbrüche");
 eq([x.j.to, x.j.without], [["Stopfer", "Hatesaul"], ["Hatesaul"]], "Antwort nennt Empfänger und wer keine Benachrichtigungen hat");
 eq([x.d.inserted.family_messages?.length, x.d.inserted.family_messages?.[0].to_families, x.d.inserted.family_messages?.[0].sent], [1, ["fB", "fC"], 2], "wird protokolliert");
 
