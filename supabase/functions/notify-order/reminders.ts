@@ -4,11 +4,11 @@ export type Project = { id: string; kind: string; name: string; settings?: Recor
 export type Data = {
   projects: Project[];
   members: { project_id: string; family_id: string }[];
-  families: { id: string; name: string; user_id: string | null; is_admin?: boolean | null }[];
+  families: { id: string; name: string; user_id: string | null; is_admin?: boolean | null; is_system?: boolean | null }[];
   swaps: { project_id: string; week_start: string; family_id: string }[];
   tx: { id: string; project_id: string; date: string; amount: number | string; pay_state: string | null; seller_id: string | null; parent_id: string | null }[];
   checks: { project_id: string; created_at: string }[];
-  eggs?: { project_id: string; date: string; type: string; n: number; price: number | string | null }[];   // Eier der laufenden Woche (nur sonntags geladen)
+  eggs?: { project_id: string; date: string; type: string; n: number; price: number | string | null; family_id?: string | null }[];   // Eier ab Live-Start (nur Freitag bis Sonntag geladen)
 };
 export type Now = { date: string; weekday: number; day: number };       // Berlin: Datum JJJJ-MM-TT, Wochentag 0=Sonntag, Tag im Monat
 export type Item = { userId: string; title: string; text: string; url: string; prio: number; kind: string };   // kind: duty | cash | pay_check | month (Admin-Tab „Wer bekommt was?“)
@@ -17,6 +17,9 @@ export const eur = (n: number) => n.toFixed(2).replace(".", ",") + " €";
 const dayNum = (d: string) => Math.floor(Date.parse(d.slice(0, 10) + "T12:00:00Z") / 864e5);
 export const ageDays = (from: string, to: string) => dayNum(to) - dayNum(from);
 const addDays = (d: string, n: number) => new Date((dayNum(d) + n) * 864e5).toISOString().slice(0, 10);
+// Vorrat wie in der App (eggDelta): gelegt und Übertrag-Korrektur zählen mit Vorzeichen, Verzicht bewegt keine Eier, alles andere geht ab
+export const eggDelta = (e: { type: string; n: number }) => (e.type === "laid" || e.type === "korrektur" ? Number(e.n) : e.type === "verzicht" ? 0 : -Number(e.n));
+export const TAKE_DAYS = [5, 6, 0];   // Freitag, Samstag, Sonntag
 const label = (p: Project) => (p.kind === "goats" ? "Ziegen" : "Hühner");
 
 export function buildReminders(d: Data, now: Now): Item[] {
@@ -52,6 +55,26 @@ export function buildReminders(d: Data, now: Now): Item[] {
       if (n("zusatz")) parts.push(`${n("zusatz")} Zusatz-Eier`);
       const text = `Diese Woche: ${parts.join(", ")}${money > 0 ? `, ${eur(money)} eingenommen` : ""}.`;
       for (const uid of membersOf(p.id)) items.push({ userId: uid, title: "Wochenrückblick", text, url: `#eier:hens:woche`, prio: 3, kind: "duty" });
+    }
+  }
+
+  // 1c) Hühnerdienst: Freitag bis Sonntag an die Familie mit Dienst, wenn Familien ihre freien Eier der Woche
+  //     noch nicht ganz bekommen haben und Eier im Vorrat sind. Link öffnet „Diese Woche“ mit Entnehmen.
+  if (TAKE_DAYS.includes(now.weekday)) {
+    const mon = addDays(now.date, -((now.weekday + 6) % 7));
+    for (const p of d.projects.filter((x) => x.kind === "hens")) {
+      const duty = d.swaps.find((s) => s.project_id === p.id && s.week_start === mon);
+      const uid = duty && uidOf(duty.family_id);
+      if (!uid) continue;
+      const st = p.settings || {}, quota = Number(st.quota ?? 10), live = String(st.live_start || st.start_date || "1970-01-01");
+      const eggs = (d.eggs || []).filter((e) => e.project_id === p.id && e.date <= now.date);
+      const stock = eggs.filter((e) => e.date >= live).reduce((s, e) => s + eggDelta(e), 0);
+      if (stock <= 0) continue;
+      const fams = d.members.filter((m) => m.project_id === p.id).map((m) => d.families.find((f) => f.id === m.family_id)).filter((f) => f && !f.is_system) as Data["families"];
+      const open = fams.map((f) => ({ f, n: Math.max(0, quota - eggs.filter((e) => e.type === "take" && e.family_id === f.id && e.date >= mon).reduce((s, e) => s + Number(e.n), 0)) })).filter((x) => x.n > 0);
+      if (!open.length) continue;
+      const who = open.map((x) => `${x.f.id === duty!.family_id ? "ihr selbst" : x.f.name} ${x.n}`).join(", ");
+      items.push({ userId: uid, title: "Hühnerdienst: Eier austeilen", text: `Noch nicht entnommen: ${who}. Im Vorrat ${stock === 1 ? "ist 1 Ei" : `sind ${stock} Eier`}.`, url: `#eier:hens:entnehmen`, prio: 2, kind: "duty" });
     }
   }
 

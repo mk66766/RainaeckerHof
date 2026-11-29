@@ -77,6 +77,33 @@ eq(merged.find((m) => m.userId === "u")!.url, "#kasse:hens", "  Link führt zur 
 eq(merged.find((m) => m.userId === "v")!.title, "Zahlung prüfen", "eine Erinnerung: eigener Titel");
 eq(mergePerUser([{ userId: "u", title: "t", text: "gleich", url: "#a", prio: 1 }, { userId: "u", title: "t", text: "gleich", url: "#a", prio: 1 }])[0].body, "gleich", "doppelte Texte werden nur einmal genannt");
 
+// --- Hühnerdienst: Eier noch nicht entnommen (Freitag bis Sonntag an die Familie mit Dienst)
+{
+  const fri = { date: "2026-10-30", weekday: 5, day: 30 };
+  const eggsWk = [
+    { project_id: "h", date: "2026-10-27", type: "laid", n: 20, price: null },
+    { project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" },
+    { project_id: "h", date: "2026-10-29", type: "take", n: 4, price: null, family_id: "C" },
+    { project_id: "h", date: "2026-10-24", type: "take", n: 10, price: null, family_id: "B" },   // Vorwoche zählt nicht als Entnahme dieser Woche
+    { project_id: "h", date: "2026-10-23", type: "laid", n: 10, price: null },
+  ];
+  const take = (it: any[]) => it.filter((i) => i.title === "Hühnerdienst: Eier austeilen");
+  let t = take(buildReminders(base({ eggs: eggsWk }), fri));
+  eq(t.map((i) => [i.userId, i.text, i.url, i.kind]), [["uB", "Noch nicht entnommen: ihr selbst 10, Kaufmann 6. Im Vorrat sind 6 Eier.", "#eier:hens:entnehmen", "duty"]], "Freitag: Dienst-Familie Hatesaul erfährt, wer noch Eier bekommt, Link zu Entnehmen");
+  t = take(buildReminders(base({ eggs: eggsWk }), { date: "2026-10-29", weekday: 4, day: 29 }));
+  eq(t.length, 0, "  Donnerstag: noch keine Erinnerung");
+  t = take(buildReminders(base({ eggs: [...eggsWk, { project_id: "h", date: "2026-10-30", type: "sale", n: 6, price: 0.5 }] }), fri));
+  eq(t.length, 0, "  Vorrat leer: keine Erinnerung");
+  t = take(buildReminders(base({ eggs: [...eggsWk, { project_id: "h", date: "2026-10-30", type: "take", n: 10, price: null, family_id: "B" }, { project_id: "h", date: "2026-10-30", type: "take", n: 6, price: null, family_id: "C" }, { project_id: "h", date: "2026-10-30", type: "laid", n: 30, price: null }] }), fri));
+  eq(t.length, 0, "  alle haben ihre 10 Eier: keine Erinnerung");
+  t = take(buildReminders(base({ eggs: eggsWk, projects: [{ id: "h", kind: "hens", name: "Hühner", settings: { live_start: "2026-10-26", quota: 5 } }] }), fri));
+  eq(t.map((i) => i.text), ["Noch nicht entnommen: ihr selbst 5, Kaufmann 1. Im Vorrat sind 6 Eier."], "  Wochenmenge aus den Einstellungen, Vorrat erst ab Live-Start");
+  t = take(buildReminders(base({ eggs: eggsWk, families: [...base().families, { id: "S", name: "Admin", user_id: "uS", is_system: true }], members: [...base().members, { project_id: "h", family_id: "S" }] }), fri));
+  eq(t[0].text.includes("Admin"), false, "  Admin-Konto bekommt keine Eier und steht nicht in der Liste");
+  t = take(buildReminders(base({ eggs: eggsWk.map((e) => ({ ...e, type: e.type === "laid" ? "laid" : e.type })), swaps: [] }), fri));
+  eq(t.length, 0, "  ohne Dienst-Familie: keine Erinnerung");
+}
+
 // --- Versenden über die Funktion
 type Row = Record<string, any>;
 function admin(db: Record<string, Row[]>) {
@@ -134,6 +161,10 @@ x = await run({ ...db(), transactions: [], duty_swaps: [] }, post({ reminders: t
 eq([x.j.users, x.j.sent], [0, 0], "nichts zu erinnern: nichts gesendet");
 x = await run({ ...db(), transactions: [], duty_swaps: [], egg_log: [{ project_id: "h", date: "2026-10-24", type: "laid", n: 7, price: null }, { project_id: "h", date: "2026-10-17", type: "laid", n: 50, price: null }] }, post({ reminders: true }));
 eq([x.j.users, x.w.calls.find((c: any) => c.ep === "https://p/a").p.body], [3, "Diese Woche: 7 Eier gelegt."], "Sonntag: Wochenrückblick mit den Eiern dieser Woche an alle Familien");
+// Freitag 18 Uhr über die Funktion: Hühnerdienst lädt Dienst dieser Woche und Eier ab Live-Start
+x = await run({ ...db(), transactions: [], egg_log: [{ project_id: "h", date: "2026-10-27", type: "laid", n: 12, price: null }, { project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" }] }, post({ reminders: true }), wp(), "2026-10-30T17:10:00Z");
+const hd = x.w.calls.find((c: any) => c.ep === "https://p/b");
+eq([x.j.users, hd?.p.title, hd?.p.body, hd?.p.url], [1, "Hühnerdienst: Eier austeilen", "Noch nicht entnommen: ihr selbst 10, Kaufmann 10. Im Vorrat sind 2 Eier.", "https://x.test/#eier:hens:entnehmen"], "Freitag: Funktion schickt Hühnerdienst an Hatesaul mit Link zu Entnehmen");
 // Bestell-Nachricht funktioniert weiter
 const uidMap: Record<string, string> = { A: "uA", B: "uB", C: "uC" };
 x = await run({ ...db(), project_members: base().members.map((m) => ({ ...m, families: { user_id: uidMap[m.family_id] } })), egg_orders: [{ id: "o1", project_id: "h", buyer: "Meier", qty: 6, status: "offen" }] }, post({ order_id: "o1" }));

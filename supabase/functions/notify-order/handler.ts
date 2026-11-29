@@ -8,8 +8,9 @@
 //  4) Admin-Tab: angemeldeter Admin (JWT), Body {admin:"message"|"notice"|"preview", ...}
 //  6) Türzeiten geändert: angemeldetes Mitglied (JWT), Body {door:<door_times.id>} → an die anderen Familien des Projekts
 //  7) Nachricht an Familien (Tab Hof): angemeldetes Mitglied (JWT), Body {family_msg:true, project_id, to:"all"|[family_id], text}
-import { berlinNow, buildReminders, mergePerUser, type Now } from "./reminders.ts";
+import { berlinNow, buildReminders, mergePerUser, TAKE_DAYS, type Now } from "./reminders.ts";
 import { dueOrders, dutyMsg, dutyWaitMsg, eggs, infoMsg, type Msg, type OpenOrder } from "./orders.ts";
+const dayOff = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 export type Deps = {
   admin: any;                                   // Supabase-Client mit Service-Schlüssel
   webpush: { setVapidDetails: (s: string, pub: string, priv: string) => void; sendNotification: (sub: any, payload: string, opts?: any) => Promise<any> };
@@ -319,16 +320,18 @@ async function collectReminders(d: Deps, now: Now) {
   const [pr, mem, fam, sw, tx, ck] = await Promise.all([
     a.from("projects").select("id,kind,name,settings"),
     a.from("project_members").select("project_id,family_id"),
-    a.from("families").select("id,name,user_id,is_admin"),
-    a.from("duty_swaps").select("project_id,week_start,family_id").eq("week_start", new Date(Date.parse(now.date + "T12:00:00Z") + 864e5).toISOString().slice(0, 10)),
+    a.from("families").select("id,name,user_id,is_admin,is_system"),
+    a.from("duty_swaps").select("project_id,week_start,family_id").in("week_start", [dayOff(now.date, -((now.weekday + 6) % 7)), dayOff(now.date, 1)]),   // diese und nächste Woche
     a.from("transactions").select("id,project_id,date,amount,pay_state,seller_id,parent_id").in("pay_state", ["bar_offen", "pruefen"]),
     a.from("cash_checks").select("project_id,created_at").order("created_at", { ascending: false }),
   ]);
   for (const r of [pr, mem, fam, sw, tx, ck]) if (r.error) throw new Error("Daten nicht lesbar");
   const parents = tx.data || [];
   const kids = parents.length ? (await a.from("transactions").select("id,project_id,date,amount,pay_state,seller_id,parent_id").in("parent_id", parents.map((t: any) => t.id))).data || [] : [];
-  // sonntags die Eier der Woche für den Wochenrückblick
-  const eggs = now.weekday === 0 ? (await a.from("egg_log").select("project_id,date,type,n,price").gte("date", new Date(Date.parse(now.date + "T12:00:00Z") - 6 * 864e5).toISOString().slice(0, 10)).lte("date", now.date)).data || [] : [];
+  // Freitag bis Sonntag die Eier ab Live-Start (Hühnerdienst: Vorrat und Entnahmen der Woche; sonntags auch Wochenrückblick)
+  const lives = (pr.data || []).filter((p: any) => p.kind === "hens").map((p: any) => String(p.settings?.live_start || p.settings?.start_date || "")).filter(Boolean).sort();
+  const from = [lives[0], dayOff(now.date, -6)].filter(Boolean).sort()[0];
+  const eggs = TAKE_DAYS.includes(now.weekday) ? (await a.from("egg_log").select("project_id,date,type,n,price,family_id").gte("date", from).lte("date", now.date)).data || [] : [];
   const offBy: Record<string, Set<string>> = {};
   for (const k of ["duty", "cash", "pay_check", "month"]) offBy[k] = await usersOff(d, k);
   const items = buildReminders({ projects: pr.data || [], members: mem.data || [], families: fam.data || [], swaps: sw.data || [], tx: [...parents, ...kids], checks: ck.data || [], eggs }, now);
