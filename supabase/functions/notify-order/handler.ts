@@ -331,7 +331,13 @@ async function collectReminders(d: Deps, now: Now) {
   // Freitag bis Sonntag die Eier ab Live-Start (Hühnerdienst: Vorrat und Entnahmen der Woche; sonntags auch Wochenrückblick)
   const lives = (pr.data || []).filter((p: any) => p.kind === "hens").map((p: any) => String(p.settings?.live_start || p.settings?.start_date || "")).filter(Boolean).sort();
   const from = [lives[0], dayOff(now.date, -6)].filter(Boolean).sort()[0];
-  const eggs = TAKE_DAYS.includes(now.weekday) ? (await a.from("egg_log").select("project_id,date,type,n,price,family_id").gte("date", from).lte("date", now.date)).data || [] : [];
+  const eggs: any[] = [];   // seitenweise, weil die Datenbank höchstens 1000 Zeilen auf einmal liefert
+  if (TAKE_DAYS.includes(now.weekday)) for (let i = 0; ; i += 1000) {
+    const { data: rows, error } = await a.from("egg_log").select("project_id,date,type,n,price,family_id").gte("date", from).lte("date", now.date).order("id").range(i, i + 999);
+    if (error) throw new Error("Eier nicht lesbar");
+    eggs.push(...(rows || []));
+    if (!rows || rows.length < 1000) break;
+  }
   const offBy: Record<string, Set<string>> = {};
   for (const k of ["duty", "cash", "pay_check", "month"]) offBy[k] = await usersOff(d, k);
   const items = buildReminders({ projects: pr.data || [], members: mem.data || [], families: fam.data || [], swaps: sw.data || [], tx: [...parents, ...kids], checks: ck.data || [], eggs }, now);

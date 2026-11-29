@@ -13,6 +13,7 @@ function fakeDb(tables: Record<string, Row[]>) {
       in: (c: string, vs: any[]) => { rows = rows.filter((r) => vs.includes(r[c])); return q; },
       gte: (c: string, v: any) => { rows = rows.filter((r) => r[c] >= v); return q; },
       lte: (c: string, v: any) => { rows = rows.filter((r) => r[c] <= v); return q; },
+      range: (from: number, to: number) => { rows = rows.slice(from, to + 1); return q; },
       maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
       insert: async (r: Row) => { (inserted[t] ||= []).push(r); return { error: null }; },
       delete: () => ({ eq: async () => ({ error: null }) }),

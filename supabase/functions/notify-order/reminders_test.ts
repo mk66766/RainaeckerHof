@@ -116,6 +116,7 @@ function admin(db: Record<string, Row[]>) {
       in: (c: string, vs: any[]) => { rows = rows.filter((r) => vs.includes(r[c])); return q; },
       gte: (c: string, v: any) => { rows = rows.filter((r) => r[c] >= v); return q; },
       lte: (c: string, v: any) => { rows = rows.filter((r) => r[c] <= v); return q; },
+      range: (from: number, to: number) => { rows = rows.slice(from, to + 1); return q; },
       delete: () => ({ eq: async (_c: string, v: string) => { deleted.push(v); return { error: null }; } }),
       then: (res: any) => res({ data: rows, error: null }),
     };
@@ -165,6 +166,9 @@ eq([x.j.users, x.w.calls.find((c: any) => c.ep === "https://p/a").p.body], [3, "
 x = await run({ ...db(), transactions: [], egg_log: [{ project_id: "h", date: "2026-10-27", type: "laid", n: 12, price: null }, { project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" }] }, post({ reminders: true }), wp(), "2026-10-30T17:10:00Z");
 const hd = x.w.calls.find((c: any) => c.ep === "https://p/b");
 eq([x.j.users, hd?.p.title, hd?.p.body, hd?.p.url], [1, "Hühnerdienst: Eier austeilen", "Noch nicht entnommen: ihr selbst 10, Kaufmann 10. Im Vorrat sind 2 Eier.", "https://x.test/#eier:hens:entnehmen"], "Freitag: Funktion schickt Hühnerdienst an Hatesaul mit Link zu Entnehmen");
+// mehr als 1000 Eier-Zeilen: werden seitenweise geladen, der Vorrat stimmt trotzdem
+x = await run({ ...db(), transactions: [], egg_log: [...Array.from({ length: 1500 }, (_, i) => ({ id: i, project_id: "h", date: "2026-10-27", type: "laid", n: 1, price: null })), { id: 9999, project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" }] }, post({ reminders: true }), wp(), "2026-10-30T17:10:00Z");
+eq(x.w.calls.find((c: any) => c.ep === "https://p/b")?.p.body, "Noch nicht entnommen: ihr selbst 10, Kaufmann 10. Im Vorrat sind 1490 Eier.", "  über 1000 Zeilen: alle Seiten geladen");
 // Bestell-Nachricht funktioniert weiter
 const uidMap: Record<string, string> = { A: "uA", B: "uB", C: "uC" };
 x = await run({ ...db(), project_members: base().members.map((m) => ({ ...m, families: { user_id: uidMap[m.family_id] } })), egg_orders: [{ id: "o1", project_id: "h", buyer: "Meier", qty: 6, status: "offen" }] }, post({ order_id: "o1" }));
