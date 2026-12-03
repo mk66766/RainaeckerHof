@@ -22,7 +22,7 @@ eq(berlinNow(new Date("2026-10-25T16:30:00Z")).hour, 17, "Winterzeit: 16:30 UTC 
 
 // --- Dienst
 let it = buildReminders(base(), sun);
-eq(it.map((i) => i.userId + ":" + i.text + ":" + i.url).sort(), ["uB:Hühner: Ab morgen bist du dran.:#dienst:hens", "uC:Ziegen: Ab morgen bist du dran.:#dienst:goats"], "Sonntag: nächste Woche hat Hatesaul (Hühner) und Kaufmann (Ziegen) Dienst");
+eq(it.map((i) => i.userId + ":" + i.text + ":" + i.url).sort(), ["uB:Hühner: Ab morgen bist du dran.:#dienst:hens:plan", "uC:Ziegen: Ab morgen bist du dran.:#dienst:goats:plan"], "Sonntag: nächste Woche hat Hatesaul (Hühner) und Kaufmann (Ziegen) Dienst");
 eq(buildReminders(base(), tue).length, 0, "an einem Dienstag keine Dienst-Erinnerung");
 eq(buildReminders(base({ swaps: [] }), sun).length, 0, "ohne eingetragenen Dienstplan keine Nachricht");
 eq(buildReminders(base({ families: [{ id: "B", name: "Hatesaul", user_id: null }, { id: "C", name: "K", user_id: "uC" }] }), sun).map((i) => i.userId), ["uC"], "Familie ohne Login wird übersprungen");
@@ -32,7 +32,7 @@ const cash = (age: number, extra = {}) => ({ id: "t" + age, project_id: "h", dat
 const kid = (pid: string, amt: number) => ({ id: "k" + pid, project_id: "h", date: "2026-10-01", amount: amt, pay_state: null, seller_id: null, parent_id: pid });
 eq(buildReminders(base({ tx: [cash(6)] }), tue).length, 0, "Bargeld seit 6 Tagen: noch keine Erinnerung");
 it = buildReminders(base({ tx: [cash(7)] }), tue);
-eq(it.map((i) => i.userId + "|" + i.title + "|" + i.text + "|" + i.url), ["uA|Bargeld noch einzahlen|Du hast noch 4,00 € Bargeld aus Eierverkäufen einzuzahlen (seit 7 Tagen).|#kasse:hens"], "Bargeld seit 7 Tagen: Erinnerung an Bader");
+eq(it.map((i) => i.userId + "|" + i.title + "|" + i.text + "|" + i.url), ["uA|Bargeld noch einzahlen|Du hast noch 4,00 € Bargeld aus Eierverkäufen einzuzahlen (seit 7 Tagen).|#kasse:hens:zahlungen"], "Bargeld seit 7 Tagen: Erinnerung an Bader");
 eq(buildReminders(base({ tx: [cash(8)] }), tue).length, 0, "Tag 8: Pause");
 eq(buildReminders(base({ tx: [cash(10)] }), tue).length, 1, "Tag 10: wieder erinnern (alle 3 Tage)");
 eq(buildReminders(base({ tx: [cash(7), cash(5, { id: "tx5" })] }), tue)[0].text.includes("4,00 €"), true, "nur Buchungen ab 7 Tagen zählen (4,00 €, nicht 8,00 €)");
@@ -77,6 +77,33 @@ eq(merged.find((m) => m.userId === "u")!.url, "#kasse:hens", "  Link führt zur 
 eq(merged.find((m) => m.userId === "v")!.title, "Zahlung prüfen", "eine Erinnerung: eigener Titel");
 eq(mergePerUser([{ userId: "u", title: "t", text: "gleich", url: "#a", prio: 1 }, { userId: "u", title: "t", text: "gleich", url: "#a", prio: 1 }])[0].body, "gleich", "doppelte Texte werden nur einmal genannt");
 
+// --- Hühnerdienst: Eier noch nicht entnommen (Freitag bis Sonntag an die Familie mit Dienst)
+{
+  const fri = { date: "2026-10-30", weekday: 5, day: 30 };
+  const eggsWk = [
+    { project_id: "h", date: "2026-10-27", type: "laid", n: 20, price: null },
+    { project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" },
+    { project_id: "h", date: "2026-10-29", type: "take", n: 4, price: null, family_id: "C" },
+    { project_id: "h", date: "2026-10-24", type: "take", n: 10, price: null, family_id: "B" },   // Vorwoche zählt nicht als Entnahme dieser Woche
+    { project_id: "h", date: "2026-10-23", type: "laid", n: 10, price: null },
+  ];
+  const take = (it: any[]) => it.filter((i) => i.title === "Hühnerdienst: Eier austeilen");
+  let t = take(buildReminders(base({ eggs: eggsWk }), fri));
+  eq(t.map((i) => [i.userId, i.text, i.url, i.kind]), [["uB", "Noch nicht entnommen: ihr selbst 10, Kaufmann 6. Im Vorrat sind 6 Eier.", "#eier:hens:entnehmen", "duty"]], "Freitag: Dienst-Familie Hatesaul erfährt, wer noch Eier bekommt, Link zu Entnehmen");
+  t = take(buildReminders(base({ eggs: eggsWk }), { date: "2026-10-29", weekday: 4, day: 29 }));
+  eq(t.length, 0, "  Donnerstag: noch keine Erinnerung");
+  t = take(buildReminders(base({ eggs: [...eggsWk, { project_id: "h", date: "2026-10-30", type: "sale", n: 6, price: 0.5 }] }), fri));
+  eq(t.length, 0, "  Vorrat leer: keine Erinnerung");
+  t = take(buildReminders(base({ eggs: [...eggsWk, { project_id: "h", date: "2026-10-30", type: "take", n: 10, price: null, family_id: "B" }, { project_id: "h", date: "2026-10-30", type: "take", n: 6, price: null, family_id: "C" }, { project_id: "h", date: "2026-10-30", type: "laid", n: 30, price: null }] }), fri));
+  eq(t.length, 0, "  alle haben ihre 10 Eier: keine Erinnerung");
+  t = take(buildReminders(base({ eggs: eggsWk, projects: [{ id: "h", kind: "hens", name: "Hühner", settings: { live_start: "2026-10-26", quota: 5 } }] }), fri));
+  eq(t.map((i) => i.text), ["Noch nicht entnommen: ihr selbst 5, Kaufmann 1. Im Vorrat sind 6 Eier."], "  Wochenmenge aus den Einstellungen, Vorrat erst ab Live-Start");
+  t = take(buildReminders(base({ eggs: eggsWk, families: [...base().families, { id: "S", name: "Admin", user_id: "uS", is_system: true }], members: [...base().members, { project_id: "h", family_id: "S" }] }), fri));
+  eq(t[0].text.includes("Admin"), false, "  Admin-Konto bekommt keine Eier und steht nicht in der Liste");
+  t = take(buildReminders(base({ eggs: eggsWk.map((e) => ({ ...e, type: e.type === "laid" ? "laid" : e.type })), swaps: [] }), fri));
+  eq(t.length, 0, "  ohne Dienst-Familie: keine Erinnerung");
+}
+
 // --- Versenden über die Funktion
 type Row = Record<string, any>;
 function admin(db: Record<string, Row[]>) {
@@ -89,6 +116,7 @@ function admin(db: Record<string, Row[]>) {
       in: (c: string, vs: any[]) => { rows = rows.filter((r) => vs.includes(r[c])); return q; },
       gte: (c: string, v: any) => { rows = rows.filter((r) => r[c] >= v); return q; },
       lte: (c: string, v: any) => { rows = rows.filter((r) => r[c] <= v); return q; },
+      range: (from: number, to: number) => { rows = rows.slice(from, to + 1); return q; },
       delete: () => ({ eq: async (_c: string, v: string) => { deleted.push(v); return { error: null }; } }),
       then: (res: any) => res({ data: rows, error: null }),
     };
@@ -123,8 +151,8 @@ x = await run(db(), post({ reminders: true }), wp(), "2026-10-25T17:10:00Z");
 eq([x.j.users, x.j.sent], [2, 2], "Sonntag 18:10 Berlin: 2 Familien (Hatesaul Dienst, Bader Bargeld), 2 Geräte");
 eq(x.w.calls.map((c: any) => c.ep).sort(), ["https://p/a", "https://p/b"], "  Gerät mit ausgeschalteten Erinnerungen (s2) bekommt nichts");
 const forB = x.w.calls.find((c: any) => c.ep === "https://p/b").p, forA = x.w.calls.find((c: any) => c.ep === "https://p/a").p;
-eq([forB.title, forB.body, forB.url, forB.tag], ["Nächste Woche hast du Dienst", "Hühner: Ab morgen bist du dran.", "https://x.test/#dienst:hens", "erinnerung"], "  Nachricht Dienst mit Link");
-eq([forA.title, forA.url], ["Bargeld noch einzahlen", "https://x.test/#kasse:hens"], "  Nachricht Bargeld mit Link zur Kasse (Bader hat 10 Tage offen)");
+eq([forB.title, forB.body, forB.url, forB.tag], ["Nächste Woche hast du Dienst", "Hühner: Ab morgen bist du dran.", "https://x.test/#dienst:hens:plan", "erinnerung"], "  Nachricht Dienst mit Link");
+eq([forA.title, forA.url], ["Bargeld noch einzahlen", "https://x.test/#kasse:hens:zahlungen"], "  Nachricht Bargeld mit Link zur Kasse (Bader hat 10 Tage offen)");
 eq(x.w.calls[0].opts, { TTL: 43200, urgency: "normal" }, "  Erinnerungen sind 12 Stunden gültig und nicht dringend");
 x = await run(db(), post({ reminders: true }), wp((ep) => ep === "https://p/a" ? { statusCode: 410 } : "ok"));
 eq([x.j.sent, x.j.gone, x.a.deleted], [1, 1, ["s3"]], "abgemeldetes Gerät (410) wird aufgeräumt");
@@ -134,6 +162,13 @@ x = await run({ ...db(), transactions: [], duty_swaps: [] }, post({ reminders: t
 eq([x.j.users, x.j.sent], [0, 0], "nichts zu erinnern: nichts gesendet");
 x = await run({ ...db(), transactions: [], duty_swaps: [], egg_log: [{ project_id: "h", date: "2026-10-24", type: "laid", n: 7, price: null }, { project_id: "h", date: "2026-10-17", type: "laid", n: 50, price: null }] }, post({ reminders: true }));
 eq([x.j.users, x.w.calls.find((c: any) => c.ep === "https://p/a").p.body], [3, "Diese Woche: 7 Eier gelegt."], "Sonntag: Wochenrückblick mit den Eiern dieser Woche an alle Familien");
+// Freitag 18 Uhr über die Funktion: Hühnerdienst lädt Dienst dieser Woche und Eier ab Live-Start
+x = await run({ ...db(), transactions: [], egg_log: [{ project_id: "h", date: "2026-10-27", type: "laid", n: 12, price: null }, { project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" }] }, post({ reminders: true }), wp(), "2026-10-30T17:10:00Z");
+const hd = x.w.calls.find((c: any) => c.ep === "https://p/b");
+eq([x.j.users, hd?.p.title, hd?.p.body, hd?.p.url], [1, "Hühnerdienst: Eier austeilen", "Noch nicht entnommen: ihr selbst 10, Kaufmann 10. Im Vorrat sind 2 Eier.", "https://x.test/#eier:hens:entnehmen"], "Freitag: Funktion schickt Hühnerdienst an Hatesaul mit Link zu Entnehmen");
+// mehr als 1000 Eier-Zeilen: werden seitenweise geladen, der Vorrat stimmt trotzdem
+x = await run({ ...db(), transactions: [], egg_log: [...Array.from({ length: 1500 }, (_, i) => ({ id: i, project_id: "h", date: "2026-10-27", type: "laid", n: 1, price: null })), { id: 9999, project_id: "h", date: "2026-10-28", type: "take", n: 10, price: null, family_id: "A" }] }, post({ reminders: true }), wp(), "2026-10-30T17:10:00Z");
+eq(x.w.calls.find((c: any) => c.ep === "https://p/b")?.p.body, "Noch nicht entnommen: ihr selbst 10, Kaufmann 10. Im Vorrat sind 1490 Eier.", "  über 1000 Zeilen: alle Seiten geladen");
 // Bestell-Nachricht funktioniert weiter
 const uidMap: Record<string, string> = { A: "uA", B: "uB", C: "uC" };
 x = await run({ ...db(), project_members: base().members.map((m) => ({ ...m, families: { user_id: uidMap[m.family_id] } })), egg_orders: [{ id: "o1", project_id: "h", buyer: "Meier", qty: 6, status: "offen" }] }, post({ order_id: "o1" }));

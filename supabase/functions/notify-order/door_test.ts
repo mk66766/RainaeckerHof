@@ -67,7 +67,7 @@ x = await run({ door: "gibtsnicht" }, FAM);
 eq([x.r.status, x.w.calls.length], [404, 0], "unbekannter Eintrag: 404");
 x = await run({ door: "d1" }, FAM);
 eq([x.r.status, x.j.sent, x.w.calls.map((c) => c.ep).sort()], [200, 2, ["https://push/adm", "https://push/b"]], "geht an die anderen Familien des Projekts, nicht an den Absender und nicht an Ausgetretene");
-eq([x.w.calls[0].p.title, x.w.calls[0].p.body, x.w.calls[0].p.url, x.w.calls[0].p.tag], ["Neue Türzeiten", "Die Tür öffnet um 07:15 Uhr und schließt um 18:45 Uhr (eingetragen von Kaufmann): Winterzeit", "https://hof.test/#dienst:hens", "tuer-p1"], "Text kommt aus dem gespeicherten Eintrag");
+eq([x.w.calls[0].p.title, x.w.calls[0].p.body, x.w.calls[0].p.url, x.w.calls[0].p.tag], ["Neue Türzeiten", "Die Tür öffnet um 07:15 Uhr und schließt um 18:45 Uhr (eingetragen von Kaufmann): Winterzeit", "https://hof.test/#dienst:hens:tuer", "tuer-p1"], "Text kommt aus dem gespeicherten Eintrag");
 x = await run({ door: "d3" }, FAM);
 eq(x.w.calls[0].p.body, "Die Tür öffnet um 07:30 Uhr und schließt um 19:00 Uhr (eingetragen von Stopfer).", "ohne Notiz: Satz endet mit Punkt, Name der eingetragenen Familie");
 x = await run({ door: "d0" }, FAM);

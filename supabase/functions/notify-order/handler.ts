@@ -8,8 +8,9 @@
 //  4) Admin-Tab: angemeldeter Admin (JWT), Body {admin:"message"|"notice"|"preview", ...}
 //  6) Türzeiten geändert: angemeldetes Mitglied (JWT), Body {door:<door_times.id>} → an die anderen Familien des Projekts
 //  7) Nachricht an Familien (Tab Hof): angemeldetes Mitglied (JWT), Body {family_msg:true, project_id, to:"all"|[family_id], text}
-import { berlinNow, buildReminders, mergePerUser, type Now } from "./reminders.ts";
+import { berlinNow, buildReminders, mergePerUser, TAKE_DAYS, type Now } from "./reminders.ts";
 import { dueOrders, dutyMsg, dutyWaitMsg, eggs, infoMsg, type Msg, type OpenOrder } from "./orders.ts";
+const dayOff = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 export type Deps = {
   admin: any;                                   // Supabase-Client mit Service-Schlüssel
   webpush: { setVapidDetails: (s: string, pub: string, priv: string) => void; sendNotification: (sub: any, payload: string, opts?: any) => Promise<any> };
@@ -178,7 +179,7 @@ async function sendDoor(d: Deps, cfg: Record<string, string>, site: string, req:
   const p: Payload = {
     title: "Neue Türzeiten",
     body: `Die Tür öffnet um ${hm(row.opens_at)} Uhr und schließt um ${hm(row.closes_at)} Uhr (eingetragen von ${by})${note ? `: ${note}` : "."}`,
-    url: `${site}/#dienst:hens`,
+    url: `${site}/#dienst:hens:tuer`,
     tag: `tuer-${row.project_id}`,
   };
   try { return json(await sendTo(d, cfg, site, uids, () => p, { TTL: 86400, urgency: "normal" })); }
@@ -227,7 +228,7 @@ async function sendFamilyMsg(d: Deps, cfg: Record<string, string>, site: string,
   const { data: subs } = uids.length ? await a.from("push_subscriptions").select("user_id").in("user_id", uids) : { data: [] };
   const withDev = new Set((subs || []).map((s: any) => s.user_id));
   const title = me.is_system ? "Nachricht vom Admin" : `Nachricht von ${/^familie\b/i.test(me.name) ? "" : "Familie "}${me.name}`;
-  const pl: Payload = { title, body: text, url: `${site}/#hof:${p.kind}`, tag: `familie-${me.id}-${now.getTime()}` };
+  const pl: Payload = { title, body: text, url: `${site}/#hof:${p.kind}:nachricht`, tag: `familie-${me.id}-${now.getTime()}` };
   try {
     const res = await sendTo(d, cfg, site, uids, () => pl, { TTL: 86400, urgency: "high" });
     await a.from("family_messages").insert({ project_id: p.id, from_family: me.id, to_families: to.map((f: any) => f.id), text, sent: res.sent });
@@ -319,16 +320,24 @@ async function collectReminders(d: Deps, now: Now) {
   const [pr, mem, fam, sw, tx, ck] = await Promise.all([
     a.from("projects").select("id,kind,name,settings"),
     a.from("project_members").select("project_id,family_id"),
-    a.from("families").select("id,name,user_id,is_admin"),
-    a.from("duty_swaps").select("project_id,week_start,family_id").eq("week_start", new Date(Date.parse(now.date + "T12:00:00Z") + 864e5).toISOString().slice(0, 10)),
+    a.from("families").select("id,name,user_id,is_admin,is_system"),
+    a.from("duty_swaps").select("project_id,week_start,family_id").in("week_start", [dayOff(now.date, -((now.weekday + 6) % 7)), dayOff(now.date, 1)]),   // diese und nächste Woche
     a.from("transactions").select("id,project_id,date,amount,pay_state,seller_id,parent_id").in("pay_state", ["bar_offen", "pruefen"]),
     a.from("cash_checks").select("project_id,created_at").order("created_at", { ascending: false }),
   ]);
   for (const r of [pr, mem, fam, sw, tx, ck]) if (r.error) throw new Error("Daten nicht lesbar");
   const parents = tx.data || [];
   const kids = parents.length ? (await a.from("transactions").select("id,project_id,date,amount,pay_state,seller_id,parent_id").in("parent_id", parents.map((t: any) => t.id))).data || [] : [];
-  // sonntags die Eier der Woche für den Wochenrückblick
-  const eggs = now.weekday === 0 ? (await a.from("egg_log").select("project_id,date,type,n,price").gte("date", new Date(Date.parse(now.date + "T12:00:00Z") - 6 * 864e5).toISOString().slice(0, 10)).lte("date", now.date)).data || [] : [];
+  // Freitag bis Sonntag die Eier ab Live-Start (Hühnerdienst: Vorrat und Entnahmen der Woche; sonntags auch Wochenrückblick)
+  const lives = (pr.data || []).filter((p: any) => p.kind === "hens").map((p: any) => String(p.settings?.live_start || p.settings?.start_date || "")).filter(Boolean).sort();
+  const from = [lives[0], dayOff(now.date, -6)].filter(Boolean).sort()[0];
+  const eggs: any[] = [];   // seitenweise, weil die Datenbank höchstens 1000 Zeilen auf einmal liefert
+  if (TAKE_DAYS.includes(now.weekday)) for (let i = 0; ; i += 1000) {
+    const { data: rows, error } = await a.from("egg_log").select("project_id,date,type,n,price,family_id").gte("date", from).lte("date", now.date).order("id").range(i, i + 999);
+    if (error) throw new Error("Eier nicht lesbar");
+    eggs.push(...(rows || []));
+    if (!rows || rows.length < 1000) break;
+  }
   const offBy: Record<string, Set<string>> = {};
   for (const k of ["duty", "cash", "pay_check", "month"]) offBy[k] = await usersOff(d, k);
   const items = buildReminders({ projects: pr.data || [], members: mem.data || [], families: fam.data || [], swaps: sw.data || [], tx: [...parents, ...kids], checks: ck.data || [], eggs }, now);

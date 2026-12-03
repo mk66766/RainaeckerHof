@@ -16,11 +16,18 @@ self.addEventListener('push', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/';
+  // Ziel aus der Nachricht, z. B. https://…/#eier:hens:woche. Nur Adressen dieser Seite, sonst Startseite.
+  let url = (e.notification.data && e.notification.data.url) || '/';
+  try { const u = new URL(url, self.location.origin); url = u.origin === self.location.origin ? u.href : self.location.origin + '/'; }
+  catch (err) { url = self.location.origin + '/'; }
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of all) {
-      if ('focus' in c) { await c.focus(); c.postMessage({ type: 'open', url }); return; }
+    // Nur ein Fenster der App selbst nehmen, nicht die Nachbar- oder Bezahl-Seite
+    const app = all.find(c => { try { const p = new URL(c.url).pathname; return p === '/' || p === '/index.html'; } catch (err) { return false; } });
+    if (app) {
+      try { await app.focus(); } catch (err) {}
+      app.postMessage({ type: 'open', url });
+      return;
     }
     await self.clients.openWindow(url);
   })());
