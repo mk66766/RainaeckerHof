@@ -58,6 +58,13 @@ h1{font-family:var(--head);font-size:26px;line-height:1.1;margin:0;font-weight:8
 .egg.zero{background:radial-gradient(ellipse at 33% 24%, rgba(255,255,255,.35) 0, rgba(255,255,255,0) 30%), var(--line);color:var(--muted)}
 .egg .unit{font-size:18px;font-weight:600;margin-top:2px}
 .hero .state{margin-top:16px}
+.pause{text-align:center;padding:28px 18px 24px}
+.pause .egg{width:120px;height:149px;flex-direction:row;gap:11px;box-shadow:inset -8px -11px 0 rgba(0,0,0,.06)}
+.pause .egg i{width:13px;height:46px;border-radius:5px;background:var(--muted)}
+.card.pause h2{font-size:25px;line-height:1.2;font-weight:800;margin:20px 0 10px}
+.pause p{margin:0 0 12px;overflow-wrap:anywhere}
+.pause .until:not([hidden]){display:inline-block;border-radius:99px;padding:8px 18px;font-weight:600;background:var(--yolk);color:var(--yolk-ink)}
+.pause .hint{font-size:15px;margin:12px 0 0}
 .hi{margin-right:7px}
 .step{display:flex;gap:8px}
 .step input{flex:1;text-align:center;font-size:20px;font-weight:600;min-width:0}
@@ -120,6 +127,14 @@ button:disabled{opacity:.5;cursor:default}
     <p class="state" id="state">Lade aktuellen Stand …</p>
   </section>
 
+  <section class="card pause" id="pause" hidden aria-live="polite">
+    <div class="egg zero" aria-hidden="true"><i></i><i></i></div>
+    <h2>Wir machen gerade Pause</h2>
+    <p id="pauseText" hidden></p>
+    <span class="until" id="pauseUntil" hidden></span>
+    <p class="hint" id="pauseHint"></p>
+  </section>
+
   <section class="card" id="details" hidden>
     <div class="row"><span>💰 Preis</span><strong id="price">–</strong></div>
     <div class="row"><span>🚲 Lieferung</span><strong>Wir bringen die Eier zu dir</strong></div>
@@ -169,7 +184,7 @@ const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZi
 const $ = id => document.getElementById(id);
 let last = {n:0, duty:''};
 const NAME_KEY = 'hof-nachbar-name', ORD_KEY = 'hof-nachbar-bestellungen';
-const myOrders = { get(){ try{ return JSON.parse(localStorage.getItem(ORD_KEY) || '[]').filter(x => x && x.id && Date.now() - x.t < 14 * 864e5); }catch(e){ return []; } },
+const myOrders = { get(){ try{ return JSON.parse(localStorage.getItem(ORD_KEY) || '[]').filter(x => x && x.id && Date.now() - x.t < 400 * 864e5); }catch(e){ return []; } },
   set(list){ try{ localStorage.setItem(ORD_KEY, JSON.stringify(list.slice(-10))); }catch(e){} } };
 const store = { get(){ try{ return localStorage.getItem(NAME_KEY) || ''; }catch(e){ return ''; } }, set(v){ try{ localStorage.setItem(NAME_KEY, v); }catch(e){} } };
 const DUP_MIN = 30;   // gleiche Bestellung innerhalb von 30 Minuten: erst nachfragen
@@ -193,8 +208,17 @@ function show(d){
   $('hero').hidden = true;   // verfügbare Eier werden nicht mehr gezeigt, der Hof liefert immer aus
   $('state').classList.remove('err');
   $('price').textContent = d.price !== null && d.price !== undefined ? eur(d.price) + ' pro Ei' : 'auf Anfrage';
-  $('details').hidden = false;
-  $('orderbox').hidden = false;
+  // Verkaufspause: Hinweis statt Preis und Formular
+  const p = d.pause || null, until = p && p.until ? new Date(p.until + 'T12:00') : null;
+  $('pause').hidden = !p;
+  if(p){
+    $('pauseText').textContent = p.text || ''; $('pauseText').hidden = !p.text;
+    $('pauseUntil').hidden = !until;
+    if(until) $('pauseUntil').textContent = 'Ab ' + until.toLocaleDateString('de-DE', {day:'numeric', month:'long'}) + ' wieder Eier';
+    $('pauseHint').textContent = until ? 'Dann kannst du hier wie gewohnt bestellen.' : 'Wir sagen Bescheid, wenn es wieder Eier gibt.';
+  }
+  $('details').hidden = !!p;
+  $('orderbox').hidden = !!p;
   $('orderHint').textContent = 'Wir liefern die Eier zu dir. Sind gerade nicht genug da, kommst du auf die Warteliste und siehst den Stand hier unter „Deine Bestellungen“. Nach 7 Tagen verfällt die Bestellung.';
   last = {n};
   $('notebox').hidden = true;   // Hinweis für Nachbarn wird nicht mehr angezeigt (Seite ist fest: Lieferung)
@@ -205,7 +229,7 @@ function fail(){
   $('hero').hidden = false; $('egg').style.display = 'none';
   $('state').textContent = 'Der Stand konnte gerade nicht geladen werden. Bitte versuche es gleich noch einmal.';
   $('state').classList.add('err');
-  $('details').hidden = true; $('notebox').hidden = true; $('orderbox').hidden = true; $('stand').textContent = '';
+  $('pause').hidden = true; $('details').hidden = true; $('notebox').hidden = true; $('orderbox').hidden = true; $('stand').textContent = '';
 }
 // Stand der eigenen Bestellungen (nur die IDs, die dieses Gerät beim Bestellen bekommen hat)
 async function loadMine(){
@@ -219,6 +243,10 @@ async function loadMine(){
     const txt = o => o.status === 'bereit' ? 'wir liefern bald'
       : o.status === 'wartet' ? 'auf der Warteliste' + (o.pos ? ', Platz ' + o.pos : '')
       : o.status === 'erledigt' ? 'geliefert, danke!' : o.status === 'abgelehnt' ? 'leider abgelehnt' : 'verfallen (nach 7 Tagen)';
+    // abgeschlossene Bestellungen nur 14 Tage zeigen, offene so lange sie gelten (auch über eine Pause hinweg)
+    const keep = rows.filter(o => o.status === 'bereit' || o.status === 'wartet' || Date.now() - new Date(o.created) < 14 * 864e5);
+    rows.length = 0; rows.push(...keep);
+    if(!rows.length){ $('mine').hidden = true; return; }
     rows.sort((a, b) => new Date(b.created) - new Date(a.created));
     const when = c => { const d = new Date(c); return d.toLocaleDateString('de-DE', {day:'numeric', month:'short'}) + ', ' + d.toLocaleTimeString('de-DE', {hour:'2-digit', minute:'2-digit'}) + ' Uhr'; };
     $('mineList').innerHTML = rows.map(o => `<div class="row"><span>${o.qty} ${o.qty === 1 ? 'Ei' : 'Eier'} · ${when(o.created)}${o.id === lastId ? ' <span class="new">· neu</span>' : ''}</span><strong>${txt(o)}</strong></div>`).join('');

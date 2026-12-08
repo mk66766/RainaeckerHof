@@ -234,6 +234,11 @@ nav button[aria-current="page"]{color:var(--ink);background:color-mix(in srgb,va
 .fmchips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}
 .fmchips button{background:var(--bg);color:var(--ink);border:1.5px solid var(--line);border-radius:99px;padding:6px 14px;font-size:14px;font-weight:600}
 .fmchips button.on{background:var(--yolk);color:var(--yolk-ink);border-color:var(--yolk)}
+.switch{flex:none;width:56px;height:44px;padding:6px 0;background:none;border-radius:99px}
+.switch i{display:block;width:56px;height:32px;padding:3px;border-radius:99px;background:var(--muted);transition:background .15s}
+.switch i::after{content:'';display:block;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch[aria-checked="true"] i{background:#2E7D4F}
+.switch[aria-checked="true"] i::after{transform:translateX(24px)}
 .empty{color:var(--muted);text-align:center;padding:14px 0}
 .toast.undo{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;z-index:40;max-width:94vw}
 .toast.undo button{background:var(--yolk);color:var(--yolk-ink);border-radius:99px;padding:6px 14px;font-size:14px;font-weight:700;flex:none}
@@ -421,7 +426,7 @@ function hensHistory(st){
 }
 async function loadProject(){
   const id = S.cur, q = t => sb.from(t).select('*').eq('project_id', id);
-  const [pj, log, tx, sw, ck, dr, an, he, su, ev, od, cc] = await Promise.all([
+  const [pj, log, tx, sw, ck, dr, an, he, su, ev, od, cc, sp] = await Promise.all([
     sb.from('projects').select('settings').eq('id', id).single(),
     q('egg_log').order('date').order('created_at'),
     q('transactions').order('date').order('created_at'),
@@ -432,7 +437,8 @@ async function loadProject(){
     q('supplies').order('name'),
     q('calendar_events').order('date'),
     q('egg_orders').order('created_at'),
-    q('cash_checks').order('created_at', {ascending:false})
+    q('cash_checks').order('created_at', {ascending:false}),
+    q('sale_pauses').order('starts_at')     // Verkaufspausen; fehlt die Tabelle (Migration 2026-12-08), gibt es keinen Schalter
   ]);
   for(const r of [pj,log,tx,sw,ck,dr,an,he,su,ev,od,cc]) if(r.error) throw r.error;
   const proj = S.projects.find(x => x.id === id);
@@ -449,6 +455,7 @@ async function loadProject(){
     live: st.live_start || '',
     paypal: st.paypal_me || '',
     lastBackup: st.last_backup || '',
+    pauses: sp.error ? null : sp.data.map(x => ({id:x.id, from:x.starts_at, to:x.ends_at, note:x.note, fam:x.family_id})),
     batFence: st.battery_fence || '',
     batDoor: st.battery_door || '',
     log: log.data.map(l => ({id:l.id,type:l.type,date:l.date,n:l.n,fam:l.family_id,buyer:l.buyer,price:l.price===null?null:Number(l.price),txId:l.tx_id,auto:l.auto,by:l.created_by,at:l.created_at,note:l.note||'',prev:l.prev??null})),
@@ -618,7 +625,7 @@ async function addLaid(n, date, manual){
 }
 function vEier(){
   const p = P(), t = today(), n = laidOn(t), st = stock(), wkLaid = weekStats(monday(new Date())).laid, dutyF = dutyFam(monday(new Date()));
-  return `${dutyNote()}
+  return `${dutyNote()}${pauseNote()}
   <div class="card hero">
     <div class="duty ${dutyF===S.me?'mine':''}"><span>Dienst KW ${isoWeek(monday(new Date()))}</span><b>${esc(fam(dutyF).name)}</b></div>
     <button class="egg" onclick="eggTap(this)" aria-label="Ein Ei mehr eintragen"><span class="n ${Date.now() - eggPopAt < 4000 ? 'pop' : ''}">${n}</span><span class="l">heute gelegt · +1</span></button>
@@ -785,7 +792,12 @@ function statMonths(){
 /* ---- Wochen-Anspruch & Überschuss ---- */
 const quota = () => P().quota ?? 10;
 const ORDER_DAYS = 7;   // offene Bestellungen verfallen nach 7 Tagen (Datenbank setzt dann „verfallen“)
-const orderLive = o => o.status === 'offen' && Date.now() - new Date(o.created).getTime() < ORDER_DAYS * 864e5;
+// Alter ohne Verkaufspausen, gleich app.order_live() in der Datenbank
+function orderAge(created){
+  const c = new Date(created).getTime(), now = Date.now();
+  return now - c - sum(P().pauses || [], x => Math.max(0, Math.min(x.to ? new Date(x.to).getTime() : now, now) - Math.max(new Date(x.from).getTime(), c)));
+}
+const orderLive = o => o.status === 'offen' && orderAge(o.created) < ORDER_DAYS * 864e5;
 const openOrders = () => (P().orders || []).filter(orderLive);
 // Warteliste wie app.order_queue(): älteste zuerst; passt eine Bestellung in den Rest des Überschusses, ist sie bereit, sonst wartet sie
 function orderQueue(){
@@ -817,7 +829,7 @@ function ordersCard(){
       : `<div class="item" style="flex-direction:column;align-items:stretch;gap:8px"><div class="row"><div><strong>${esc(o.buyer)}</strong> <span class="muted">wartet · Platz ${q[o.id].pos}</span><div class="muted">${eggs(o.qty)} · ${whenText(o.created)}</div>${need(o)}</div><button class="ghost" onclick="orderReject('${o.id}')" aria-label="Bestellung ablehnen">✕</button></div>
       </div>`).join('')
       : '<div class="empty">Keine offenen Bestellungen.</div>'}
-    ${open.some(o => !q[o.id].ready) ? `<p class="muted" style="margin:8px 0 0">Wartende Bestellungen werden der Reihe nach bereit, sobald genug Eier im Vorrat sind. Nach ${ORDER_DAYS} Tagen verfällt eine Bestellung.</p>` : ''}
+    ${open.some(o => !q[o.id].ready) ? `<p class="muted" style="margin:8px 0 0">Wartende Bestellungen werden der Reihe nach bereit, sobald genug Eier im Vorrat sind. Nach ${ORDER_DAYS} Tagen verfällt eine Bestellung${salePause() ? ', die Pause zählt dabei nicht mit' : ''}.</p>` : ''}
     ${done.length ? `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Erledigt (${done.length})</summary>
       ${done.map(o => `<div class="item"><div>${esc(o.buyer)}<div class="muted">${eggs(o.qty)} · ${whenText(o.created)}</div></div><div style="display:flex;align-items:center;gap:4px"><span class="muted">${DONE[o.status]||o.status}</span><button class="ghost" onclick="orderDelete('${o.id}')" aria-label="Bestellung löschen">✕</button></div></div>`).join('')}</details>` : ''}
   </div>`;
@@ -2036,8 +2048,56 @@ const neighborUrl = () => CONFIG.site + '/nachbarn?v=2'; // ?v=2: neue Link-Vors
 function neighborMessage(){
   return `Hallo! 🐔\nFrische Eier vom Rainäcker Hof 🥚\n\nHier siehst du, was die Eier kosten, und kannst gleich bestellen. Wir liefern sie dir:\n👉 ${neighborUrl()}\n\nLiebe Grüße vom Rainäcker Hof 💛`;
 }
+/* Verkaufspause (08.12.2026): Schalter im Tab Hof, jede Familie darf. Tabelle sale_pauses, Schreiben nur über set_sale_pause().
+   Die anderen Familien bekommen beim Pausieren und Öffnen eine Nachricht (notify-order {family_msg:true}). */
+const salePause = () => (P().pauses || []).filter(x => !x.to || new Date(x.to).getTime() > Date.now()).pop() || null;
+const pauseDay = iso => { const d = new Date(iso); return d.toLocaleDateString('de-DE', {day:'numeric', month:'long', ...(d.getFullYear() !== new Date().getFullYear() && d - Date.now() > 180 * 864e5 ? {year:'numeric'} : {})}); };
+const pauseText = x => x.to ? `ab ${pauseDay(x.to)} wieder offen` : 'bis ihr wieder öffnet';
+function pauseNote(){
+  const x = salePause();
+  return x ? `<div class="card dutynote"><strong>⏸ Verkauf an Nachbarn pausiert</strong> <span class="muted">(${pauseText(x)})</span></div>` : '';
+}
+function neighborCard(){
+  const x = salePause();
+  return `<div class="card" ${x ? 'style="border:2px solid var(--yolk)"' : ''}>
+    <h2><span class="hi" aria-hidden="true">🏡</span>Nachbar-Seite</h2>
+    ${P().pauses ? `<div class="row"><div><strong>Verkauf an Nachbarn</strong><div style="font-size:14px;font-weight:600;${x ? '' : 'color:var(--good)'}">${x ? `⏸ Pausiert, ${pauseText(x)}` : 'Geöffnet'}</div></div>
+      <button class="switch" role="switch" aria-checked="${!x}" aria-label="Verkauf an Nachbarn" onclick="${x ? 'pauseEnd()' : 'sheetPause()'}"><i></i></button></div>
+    ${x ? `<p class="muted" style="margin:8px 0 0">${x.note ? `„${esc(x.note)}“<br>` : ''}Pausiert von ${esc(x.fam ? fam(x.fam).name : 'unbekannt')} am ${pauseDay(x.from)}</p>
+      <div class="grid2" style="margin-top:12px"><button class="alt" onclick="sheetPause()">Ändern</button><button class="alt" onclick="window.open(neighborUrl(),'_blank','noopener')">Seite ansehen</button></div>` : ''}
+    <div style="height:12px"></div>` : ''}
+    <button class="yolk" style="width:100%" onclick="sheetNeighbors()">Link für Nachbarn teilen (WhatsApp)</button>
+  </div>`;
+}
+function sheetPause(){
+  const x = salePause(), n = openOrders().length, t = new Date(), max = new Date();
+  t.setDate(t.getDate() + 1); max.setDate(max.getDate() + 365);
+  openSheet(x ? 'Pause ändern' : 'Verkauf an Nachbarn pausieren', `
+    <label for="pu">Wieder geöffnet ab (leer = bis ihr selbst öffnet)</label><input id="pu" type="date" min="${ds(t)}" max="${ds(max)}" value="${x && x.to ? ds(new Date(x.to)) : ''}">
+    <label for="pn">Text für die Nachbarn (freiwillig)</label><input id="pn" type="text" maxlength="120" value="${esc(x ? x.note : '')}">
+    ${n ? `<div class="stockline"><b>${n === 1 ? '1 Bestellung ist' : `${n} Bestellungen sind`} noch offen.</b> ${n === 1 ? 'Sie bleibt stehen und verfällt' : 'Sie bleiben stehen und verfallen'} in der Pause nicht.</div>` : ''}
+    ${x ? '' : '<p class="muted" style="margin:12px 0 0">Die anderen Familien bekommen eine Benachrichtigung.</p>'}` + actions2('doPause()', x ? 'Speichern' : 'Pausieren'));
+}
+async function doPause(){
+  const until = val('pu') || null, note = val('pn').replace(/\s+/g, ' ').trim(), was = !!salePause(), pid = S.cur;
+  if(until && until <= today()){ toast('Bitte ein Datum ab morgen wählen'); return; }
+  if(!until && !document.getElementById('pu').validity.valid){ toast('Bitte das Datum prüfen'); return; }
+  closeSheet();
+  const done = await run(async () => ok(await sb.rpc('set_sale_pause', {p_project:pid, p_on:true, p_until:until, p_note:note})), was ? 'Pause geändert' : 'Verkauf pausiert');
+  if(done && !was) pausePush(pid, `Verkauf an Nachbarn pausiert${until ? `, ab ${pauseDay(until + 'T12:00')} wieder offen` : ''}.`);
+}
+async function pauseEnd(){
+  const pid = S.cur;
+  if(!(await ask('Nachbarn können dann sofort wieder bestellen. Die anderen Familien bekommen eine Benachrichtigung.', {title:'Verkauf wieder öffnen?', ok:'Öffnen'}))) return;
+  const done = await run(async () => ok(await sb.rpc('set_sale_pause', {p_project:pid, p_on:false})), 'Verkauf ist wieder geöffnet');
+  if(done) pausePush(pid, 'Der Verkauf an Nachbarn ist wieder geöffnet.');
+}
+async function pausePush(pid, text){
+  try{ await adminCall({family_msg:true, project_id:pid, to:'all', text}); }
+  catch(e){ toast('Gespeichert, aber die Benachrichtigung hat nicht geklappt: ' + (e.message || e)); }
+}
 function sheetNeighbors(){
-  openSheet('Link für Nachbarn teilen', `
+  openSheet('Link für Nachbarn teilen', `${salePause() ? '<div class="note-warn" style="margin:0 0 12px">Der Verkauf ist gerade pausiert. Nachbarn sehen auf der Seite den Pausen-Hinweis und können nicht bestellen.</div>' : ''}
     <p class="muted" style="margin:0">Nachbarn sehen auf dieser Seite ohne Anmeldung, was die Eier kosten, und können gleich bestellen. Ihr liefert die Eier aus. Die Seite zeigt immer den aktuellen Stand.</p>
     <label>Nachricht (du kannst sie ändern)</label>
     <textarea id="nbm" rows="9">${esc(neighborMessage())}</textarea>
@@ -2537,7 +2597,7 @@ async function loadAuditLast(){
   catch(e){ a.last = null; }
   a.lastBusy = false; if(a === audit) render();
 }
-const TLABEL = {egg_log:'Eier', transactions:'Buchung', duty_swaps:'Dienst', door_times:'Türzeiten', animals:'Tier', health_entries:'Gesundheit', supplies:'Vorrat', calendar_events:'Termin', projects:'Einstellungen', egg_orders:'Bestellung', cash_checks:'Kassenabgleich', families:'Familie'};
+const TLABEL = {egg_log:'Eier', transactions:'Buchung', duty_swaps:'Dienst', door_times:'Türzeiten', animals:'Tier', health_entries:'Gesundheit', supplies:'Vorrat', calendar_events:'Termin', projects:'Einstellungen', egg_orders:'Bestellung', cash_checks:'Kassenabgleich', families:'Familie', sale_pauses:'Verkauf an Nachbarn'};
 const FLABEL = {n:'Anzahl', qty:'Menge', status:'Status', date:'Datum', price:'Preis', amount:'Betrag', description:'Text', family_id:'Familie', kind:'Art', week_start:'Woche', title:'Titel', note:'Notiz', name:'Name', days:'Tage', done:'erledigt', buyer:'Käufer', type:'Typ', animal:'Tier', next_due:'Nächster Termin', born:'geboren', due:'erwartet', opens_at:'Öffnet', closes_at:'Schließt', end_date:'Bis', changed_on:'Datum', set_on:'aufgefüllt am', pay_method:'Zahlungsart', is_admin:'Verwalter', projekte:'Projekte', zugang:'Zugangscode', login:'Anmeldung', left_on:'ausgetreten am', pay_state:'Zahlungsstand', seller_id:'Familie', paypal_balance:'PayPal-Konto', expected:'Soll', open_cash:'Bargeld offen'};
 const SLABEL = {quota:'Eier pro Familie', hens:'Hennen', hens_history:'Hennenbestand', neighbor_note:'Hinweis für Nachbarn', last_backup:'letzte Sicherung', price_extern:'Preis extern', price_intern:'Preis intern', puffer_pct:'Winter-Puffer %', start_date:'Erfassung ab', live_start:'Live ab', paypal_me:'PayPal.me', battery_fence:'Batterie Stromzaun', battery_door:'Batterien Hühnerklappe'};
 const SKIP = new Set(['id','project_id','created_at','created_by','tx_id','auto','settings','family_name','handled_at','handled_by','parent_id','confirmed_at','confirmed_by']);
@@ -2559,6 +2619,10 @@ function describeChange(r){
     const a = o.settings || {}, b = n.settings || {};
     const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
     return keys.length ? keys.map(k => `${SLABEL[k]||k}: ${fv(k,a[k])} → ${fv(k,b[k])}`).join(' · ') : 'Einstellung geändert';
+  }
+  if(r.table_name === 'sale_pauses'){
+    const t = x => x.on ? `pausiert (${x.ends_at ? `ab ${pauseDay(x.ends_at)} wieder offen` : 'ohne Enddatum'}${x.note ? `, „${x.note}“` : ''})` : 'geöffnet';
+    return `${t(o)} → ${t(n)}`;
   }
   if(r.action === 'DELETE'){
     const parts = Object.keys(o).filter(k => !SKIP.has(k) && o[k] !== null && o[k] !== '').slice(0,5).map(k => `${FLABEL[k]||k}: ${fv(k,o[k])}`);
@@ -2640,7 +2704,7 @@ function manualCard(){
     <li>Der <b>Dienstplan der nächsten Wochen</b> ist eingeklappt. Dort tauschst du einzelne Wochen, mit <b>Weitere 8 Wochen</b> schaust du weiter voraus, und Admins können mit <b>Plan füllen</b> viele Wochen reihum eintragen.</li></ul>`);
   const protokoll = manDet('hof', 'Tab Hof und Einstellungen', `<ul>
     ${hens?`<li><b>Stall</b> (Tab Admin, Einstellungen): Hennenbestand (mit Datum, wenn sich die Zahl ändert), Eier pro Familie und Woche (jetzt ${q}), interner Preis (leer = Selbstkostenpreis) und externer Preis für Nachbarn.</li>
-    <li><b>Nachbar-Seite:</b> Hier erzeugst du mit <b>Link für Nachbarn teilen</b> eine WhatsApp-Nachricht mit dem Link zu einer öffentlichen Seite. Dort sehen Nachbarn ohne Anmeldung den Preis und können Eier bestellen. Wie viele Eier gerade da sind und wer Dienst hat, zeigt die Seite nicht, ihr liefert die Eier immer aus. Der Link muss nur einmal verschickt werden.</li>`:''}
+    <li><b>Nachbar-Seite:</b> Hier erzeugst du mit <b>Link für Nachbarn teilen</b> eine WhatsApp-Nachricht mit dem Link zu einer öffentlichen Seite. Dort sehen Nachbarn ohne Anmeldung den Preis und können Eier bestellen. Wie viele Eier gerade da sind und wer Dienst hat, zeigt die Seite nicht, ihr liefert die Eier immer aus. Der Link muss nur einmal verschickt werden. Mit dem Schalter <b>Verkauf an Nachbarn</b> kann jede Familie den Verkauf pausieren und wieder öffnen.</li>`:''}
     <li><b>Nachricht an Familien senden:</b> Antippen klappt die Karte auf. Wähle <b>Alle</b>, <b>Diensthabende</b> oder einzelne Familien, schreib die Nachricht (höchstens 200 Zeichen) und tippe auf <b>Senden an</b> (dort steht, an wen). Sie kommt als Benachrichtigung mit deinem Familiennamen, aber nur bei Familien, die Benachrichtigungen eingeschaltet haben. Höchstens eine Nachricht pro Minute und zehn am Tag.</li>
     <li><b>Darstellung:</b> <b>Automatisch</b> folgt dem Handy (hell oder dunkel), mit <b>Hell</b> oder <b>Dunkel</b> legst du es für dieses Handy fest.</li>
     <li>Nur für den Admin sichtbar: der Tab <b>Admin</b> mit den eingeklappten <b>Einstellungen</b> (${hens?'Stall, ':''}Zahlung, Erfassung), <b>Familien</b> und <b>Daten</b>. In der Kasse sind auch <b>Kassenabgleich</b> und <b>Monatsbericht teilen</b> nur für den Admin.</li>
@@ -2673,6 +2737,7 @@ function manualCard(){
         <li>Benachrichtigungen: Die Familie mit <b>Dienst</b> bekommt bei jeder neuen Bestellung eine Nachricht und danach alle 2 Stunden eine Erinnerung, solange die Bestellung offen ist (nur von 8 bis 20 Uhr, nicht für wartende Bestellungen). Die anderen Familien bekommen nur einmal die Meldung, dass eine neue Bestellung da ist.</li>
         <li>Bestellte Eier gelten als reserviert. Die Nachbar-Seite zeigt keine Eieranzahl und keine Abholung mehr, weil ihr die Eier immer ausliefert.</li>
         <li><b>Warteliste:</b> Bestellungen werden der Reihe nach bedient. Passt eine in den Vorrat, steht <b>bereit</b> daneben, sonst „wartet · Platz n“. Wird eine wartende Bestellung später bereit, bekommt die Familie mit Dienst Bescheid. Nach 7 Tagen verfällt eine wartende Bestellung, der Nachbar sieht das auf seiner Seite.</li>
+        <li><b>Pause:</b> Im Tab <b>Hof</b> schaltest du bei „Nachbar-Seite“ den <b>Verkauf an Nachbarn</b> aus. Auf Wunsch gibst du an, ab wann wieder geöffnet ist, und einen Text für die Nachbarn. Mit Datum öffnet der Verkauf an diesem Tag von selbst, ohne Datum mit dem Schalter. In der Pause sehen Nachbarn „Wir machen gerade Pause“ und können nicht bestellen. Offene Bestellungen bleiben stehen und verfallen in der Pause nicht. Ihr selbst könnt weiter verkaufen. Die anderen Familien bekommen beim Pausieren und beim Öffnen mit dem Schalter eine Nachricht.</li>
         <li><b>Verkaufen:</b> Tippe darauf, wenn du die Eier ausgibst. Name und Anzahl sind schon eingetragen, der Preis ist der externe. Nach dem Speichern ist die Bestellung erledigt und das Geld in der Kasse.</li>
         <li><b>✕</b> lehnt eine Bestellung ab. Die Eier sind dann wieder frei. Erledigte und abgelehnte Bestellungen stehen unter „Erledigt“. Dort löschst du sie mit <b>✕</b>, zum Beispiel Testbestellungen.</li></ul>`),
       manDet('zahlkontrolle', 'Zahlungen kontrollieren, Trinkgeld und Kassenabgleich', `<ul>
@@ -2772,10 +2837,7 @@ const foldHead = (icon, title, status, right) => `<summary><div style="flex:1;mi
 function vHof(){
   const p = P(), th = {auto:'Automatisch', light:'Hell', dark:'Dunkel'}[themeNow()];
   return `
-  ${isHens() ? `<div class="card">
-    <h2><span class="hi" aria-hidden="true">🏡</span>Nachbar-Seite</h2>
-    <button class="yolk" style="width:100%" onclick="sheetNeighbors()">Link für Nachbarn teilen (WhatsApp)</button>
-  </div>` : ''}
+  ${isHens() ? neighborCard() : ''}
   ${fmCard()}
   ${isHens() ? pushCard() : ''}
   <details class="card" ${isOpen('theme')?'open':''} ontoggle="setFold('theme',this.open)">
